@@ -2,9 +2,9 @@
 
 **Chime_TrueType** 是一个用于解析TrueType字体文件（TTF、TTC、OTF、OTC）的C++库。
 
-附属的 **Chime_TextPrinter** 提供横向文本排版功能。
+附属的 **Chime_TextPrinter** 提供横向文本排版、打印功能。
 
-> **由于作者很忙，文档将在11月底完成。**
+> **由于作者很忙，文档将在12月底完成（我原本写了11月底，已拖延1次）。**
 
 > **English document is currently in progress. Will be finished before 2027/01/01.**
 
@@ -28,9 +28,9 @@
 
 ## 功能与特性
 
-### 快速了解
+### 快速了解 Chime_TrueType
 
-* 提供与 [stb_truetype.h](https://github.com/nothings/stb) 大致相同的功能，详见 [#对比 stb_truetype](#对比-stb_truetype)
+* 提供与 [stb_truetype.h v1.26](https://github.com/nothings/stb) 大致相同的功能，详见 [#对比 stb_truetype](#对比-stb_truetype)
 * 在CPU上的高速字形栅格化，哪怕是SDF也能快速生成，详见 [#性能](#性能)
 * 可以将渲染完的全套字形及相关信息压缩后保存到文件，用于之后快速加载，详见 [#存盘和加载](Chime_TrueType.md#存盘和加载)
 * 提供高层级的封装，非常易用
@@ -44,9 +44,10 @@
 | ---- | ------------ | --------------
 | cmap | √ <sup>[1]</sup> | √ <sup>[2]</sup>
 | name | √                | √
-| glyf | √ <sup>[3]</sup> | √
+| glyf | √                | √
 | kern | √                | √
-| GPOS | △ <sup>[4]</sup> | ▲ <sup>[5]</sup>
+| GPOS | ▲ <sup>[3]</sup> | ▲ <sup>[4]</sup>
+| vmtx | √                | × <sup>[5]</sup>
 | CFF  | √                | × <sup>[6]</sup>
 
 \* kern表记录特定字体间的横向字距微调（kerning），GPOS表涵盖kern表的功能，这俩表不是每种字体都有。
@@ -55,11 +56,11 @@
 
 <sup>2</sup> stb_truetype 支持的子表格式为0、4、6、12、13，Chime_TrueType在此基础上支持格式10（不过没找到测试材料）。
 
-<sup>3</sup> 复合字形中的组分字形定位错误（[stb/issue/1852](https://github.com/nothings/stb/issues/1852)）。
+<sup>3</sup> 仅支持横向kerning，v1.28 中的功能与 Chime_TrueType 一致（由本人完成相关代码：[stb/issues/1997](https://github.com/nothings/stb/issues/1997)、[stb/issues/1998](https://github.com/nothings/stb/issues/1998)）。
 
-<sup>4</sup> 仅支持横向kerning的一种记录格式，且不支持扩张子表，无法解析谷歌 [NotoSans](https://fonts.google.com/noto/specimen/Noto+Sans) 系列字体中的kerning（[stb/issues/1997](https://github.com/nothings/stb/issues/1997)、[stb/issues/1998](https://github.com/nothings/stb/issues/1998)）。
+<sup>4</sup> 仅支持横向kerning（Chime_TextPrinter.h 未实现纵向文本排版，因此其它信息多余）。
 
-<sup>5</sup> 仅支持横向kerning（这个库未实现纵向文本排版，因此其它信息多余）。
+<sup>5</sup> 同样是因为 Chime_TextPrinter.h 未实现纵向文本排版，因此多余。
 
 <sup>6</sup> CFF是可以嵌入OTF的一种独立格式，同glyf表一样用于提供字形轮廓，目前很少使用（Win10的预装字体一概不用），一些曾经包含CFF的字体在新版本中使用glyf表，比如 [Inconsolata](https://github.com/google/fonts/tree/main/ofl/inconsolata/static) 。考虑到再啃一份文件标准的工作量及缺少必要性，我决定放弃CFF的解析。
 
@@ -137,7 +138,23 @@ SDF生成快得很魔幻吧？实不相瞒，我自己也惊了！
 
 ### 常规栅格化
 
-TODO
+使用[stb_truetype的V2版栅格化算法（by Sean Barrett）](https://nothings.org/gamedev/rasterize/)，并对其数学运算进行简化。
+
+能想出这个算法的作者绝对很聪明，但我不明白他为什么会把数学计算复杂化（如果你不觉得上述链接的页面上关于 signed area 的分类讨论复杂，去看看他代码中的 `stbtt__fill_active_edges_new(...)` 函数）。
+
+对于具体是如何简化的，需要详细说明的话请[发Discussions](https://github.com/EasyVulkan/Chime_TrueType/discussions/new?category=q-a)。
+
+#### 缺陷
+该算法有一个小缺陷：如果winding方向相反的两条边凑在一行内，计算得到的覆盖率会远小于真值，甚至可能从255变为0。<br>
+（如果你不知道什么是winding，可以粗略地理解成顶点的走向）<br>
+
+举个具体的例子：<br>
+假设一个字形由两个同为逆时针顶点构成的、等大的圆组成，上下两个圆形相切于一点，切点在像素行中线上而非像素边界，则切线所在行所有像素的覆盖率会被错误地计算为0。
+
+![](RasterizationError.png)
+
+这个问题在不显著降低效率的条件下是没法改善的，而且无法在合理的计算量下被彻底避免。<br>
+不过这种字形的出现概率很低，并且在你的渲染字号不是太小的情况下，这表现为字形不同部分间理应不可见或模糊的边界变得鲜明可见，而不影响辨识。
 
 ### SDF生成
 
@@ -161,7 +178,7 @@ TODO: Non-SDF和SDF的使用场景
 
 * [Vulkan示例](https://github.com/EasyVulkan/EasyVulkan.github.io/tree/main/solution/EasyVulkan_Ex)，VS2026解决方案
 
-### 实时栅格化
+### 实时栅格化字形
 
 * [无窗口示例1（TODO）](TODO)，打印字体名称并保存为PNG
 * [无窗口示例2（TODO）](TODO)，打印一段带自定义格式字符串的文本并保存为PNG
@@ -172,7 +189,7 @@ TODO: Non-SDF和SDF的使用场景
 
 ### 支持仅用于MacOS或OS_X的字体
 
-相关代码已经完成，由于无法测试正确性，被我注释掉了。
+相关代码已经完成，由于无法测试正确性，被我注释掉了。<br>
 我搜了一圈没找到sfntVersion标识为 `'true'` 的字体，而且我也没有Mac，而且如今的MacOS字体似乎大都兼容不同的操作系统……<br>
 谁要是遇到了无法解析的字体并且提示sfnt版本号不受支持，请把文件提供给我。
 
@@ -207,7 +224,26 @@ TODO: Reason
 
 ### 字高的计算方法
 
-TODO
+不同语境中的字号/字高其实采用的是不同的计算，比如，根据我的测量，Microsoft Word 和 Visual Studio 中的字号大约是大写英文字母的高度。
+
+这个库中将字体的ascent减去descent得到基准字高，根据提供的 `fontHeight` 参数计算相对于基准字高的缩放比：
+
+	scale = fontHeight / (ascent - descent);
+
+然后使用这个缩放比对字形轮廓进行放缩，再执行栅格化。<br>
+由于 `ascent - descent` 的值必然大于任一字符的高度，因此实际栅格化得到的任何字符的高度都必然小于 `fontHeight` 。
+
+虽然栅格化得到的字形大小与提供的参数 `fontHeight` 没有严格对应的线性关系（因为字形大小还取决于字体本身的参数及字形轮廓），你可以用 `fontHeight * 0.6` 大致估算大写英文字母的高度。<br>
+换言之，如果你要用大写英文字母的高度作为字高的衡量标准，那么该值除以0.6即为这个库中所需的字高参数 `fontHeight` 的值。
+
+#### `fontHeight` 的推荐值
+
+如果你要在程序加载阶段渲染整套字形的贴图：
+
+* 我个人对拉丁字体推荐的字高是128（因为字形数量不太多，可以栅格化得大一点）
+* CJK字体，不太细的话推荐字高是64（CJK字体可能有很多字形，比如Sarasa系列有50000+字形，字太大很吃内存和栅格化时间）
+
+除非字体较细，或者你需要文字有显著的锐角，或者必须在大字号下清晰显示非常复杂的字形（比如“𰻞”和“𱁬”），64字高的SDF能适应大部分场景。
 
 ## 一些说明
 
@@ -226,6 +262,10 @@ TODO
 
 持续维护，小修小补会高速搞定。<br>
 不过没人提的话我不太可能会加新功能。
+
+### 若要将这个库添加为子模块
+
+[Commit 14fe4f1](https://github.com/EasyVulkan/Chime_TrueType/commit/14fe4f1dc0a81a237ae2cebc3ced7902864d71ec) 仅包含当前版本的代码和MIT证书，没有文档，适合被引用为子模块。
 
 ### 还有疑问？
 
